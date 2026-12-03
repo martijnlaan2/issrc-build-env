@@ -1349,8 +1349,12 @@ type
     FSelfPtr: TPSValue;
     FParameters: TPSParameters;
     FResultType: TPSType;
+    FCallResultType: TPSType;
   public
     property ResultType: TPSType read FResultType write FResultType;
+
+    { The type that the proc returns its result as, if other than ResultType }
+    property CallResultType: TPSType read FCallResultType write FCallResultType;
 
     property SelfPtr: TPSValue read FSelfPtr write FSelfPtr;
 
@@ -9103,32 +9107,69 @@ begin
     Result := true;
   end;
 
-  function GetCallResultType(ProcCall: TPSValueProc): TPSType;
+  function FindAnyStringResultParameter(ProcCall: TPSValueProc): TPSParameter;
   var
     l: Longint;
     Tmp: TPSParameter;
   begin
-    Result := ProcCall.ResultType;
-    if Result <> FAnyString then
+    Result := nil;
+    if ProcCall.ResultType <> FAnyString then
       exit;
     for l := ProcCall.Parameters.Count - 1 downto 0 do
     begin
       Tmp := ProcCall.Parameters[l];
       if (Tmp.ParamMode <> pmOut) and (Tmp.ExpectedType = FAnyString) then
       begin
-        Result := GetTypeNo(BlockInfo, tmp.Val);
+        Result := Tmp;
         Break;
       end;
     end;
   end;
 
+  function GetCallResultType(ProcCall: TPSValueProc): TPSType;
+  var
+    Tmp: TPSParameter;
+  begin
+    if ProcCall.CallResultType <> nil then
+    begin
+      Result := ProcCall.CallResultType;
+      exit;
+    end;
+    Tmp := FindAnyStringResultParameter(ProcCall);
+    if Tmp <> nil then
+      Result := GetTypeNo(BlockInfo, tmp.Val)
+    else
+      Result := ProcCall.ResultType;
+  end;
+
   procedure ResolveAnyStringResultType(ProcCall: TPSValueProc);
   var
+    Tmp: TPSParameter;
     ArgumentType: TPSType;
   begin
-    ArgumentType := GetCallResultType(ProcCall);
-    if (ArgumentType <> nil) and IsStringType(ArgumentType.BaseType) then
+    Tmp := FindAnyStringResultParameter(ProcCall);
+    if Tmp = nil then
+      exit;
+    ArgumentType := GetTypeNo(BlockInfo, Tmp.Val);
+    if ArgumentType = nil then
+      exit;
+    if ArgumentType.BaseType = btChar then
+      ArgumentType := FindBaseType(btString) else
+    if ArgumentType.BaseType = btWideChar then
+      ArgumentType := FindBaseType(btUnicodeString);
+    if IsStringType(ArgumentType.BaseType) then
+    begin
+      Tmp.ExpectedType := ArgumentType;
       ProcCall.ResultType := ArgumentType;
+    end else
+    if ArgumentType.BaseType = btVariant then
+    begin
+      { The proc chooses the string type of its result at run time. As in
+        Delphi, the call itself is a String. }
+      Tmp.ExpectedType := ArgumentType;
+      ProcCall.CallResultType := ArgumentType;
+      ProcCall.ResultType := FindBaseType(btUnicodeString);
+    end;
   end;
 
   function ReadProcParameters(ProcNo: Cardinal; FSelf: TPSValue): TPSValue;
