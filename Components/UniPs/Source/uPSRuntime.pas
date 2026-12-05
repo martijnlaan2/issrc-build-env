@@ -8729,17 +8729,6 @@ begin
               end;
               Stack.SetInt(-1,Ord(tbtstring(temp.Dta^)[i]));
             end;
-          btUnicodeString:
-            begin
-              I := Stack.GetInt(-3);
-              if (i<1) or (i>length(tbtUnicodeString(temp.Dta^))) then
-              begin
-                Caller.CMD_Err2(erCustomError, tbtString(RPS_OutOfStringRange));
-                Result := True;
-                exit;
-              end;
-              Stack.SetInt(-1,Ord(tbtUnicodeString(temp.Dta^)[i]));
-            end;
 
         else
           begin
@@ -8767,17 +8756,6 @@ begin
                 exit;
               end;
               tbtstring(temp.Dta^)[i] := tbtchar(Stack.GetInt(-1));
-            end;
-          btUnicodeString:
-            begin
-              I := Stack.GetInt(-2);
-              if (i<1) or (i>length(tbtUnicodeString(temp.Dta^))) then
-              begin
-                Caller.CMD_Err2(erCustomError, tbtString(RPS_OutOfStringRange));
-                Result := True;
-                exit;
-              end;
-              tbtUnicodeString(temp.Dta^)[i] := WideChar(Stack.GetInt(-1));
             end;
 
         else
@@ -8905,8 +8883,8 @@ begin
     34: Stack.SetInt(-1, Caller.LastExProc); {ExceptionProc}
     35: Stack.SetInt(-1, Caller.LastExPos); {ExceptionPos}
     36: Stack.SetAnsiString(-1, PSErrorToString(TPSError(Stack.GetInt(-2)), Stack.GetAnsiString(-3))); {ExceptionToString}
-    37: Stack.SetAnsiString(-1, tbtString(AnsiUpperCase(string(Stack.GetAnsiString(-2))))); // AnsiUppercase
-    38: Stack.SetAnsiString(-1, tbtString(AnsiLowercase(string(Stack.GetAnsiString(-2))))); // AnsiLowerCase
+    37: Stack.SetString(-1, AnsiUpperCase(Stack.GetString(-2))); // AnsiUppercase
+    38: Stack.SetString(-1, AnsiLowercase(Stack.GetString(-2))); // AnsiLowerCase
     39: Stack.SetInt64(-1, StrToInt64(string(Stack.GetAnsiString(-2))));  // StrToInt64
     40: Stack.SetAnsiString(-1, tbtstring(SysUtils.IntToStr(Stack.GetInt64(-2))));// Int64ToStr
     41: Stack.SetInt64(-1, StrToInt64Def(string(Stack.GetAnsiString(-2)), Stack.GetInt64(-3))); // StrToInt64Def
@@ -9275,8 +9253,8 @@ begin
   RegisterFunctionName('Delete', DefProc, Pointer(5), nil);
   RegisterFunctionName('Insert', DefProc, Pointer(6), nil);
 
-  RegisterFunctionName('StrGet', DefProc, Pointer(7), nil);
-  RegisterFunctionName('StrSet', DefProc, Pointer(8), nil);
+  RegisterFunctionName('!STRGET', DefProc, Pointer(7), nil);
+  RegisterFunctionName('!STRSET', DefProc, Pointer(8), nil);
   RegisterFunctionName('UpperCase', DefProc, Pointer(10), nil);
   RegisterFunctionName('LowerCase', DefProc, Pointer(11), nil);
   RegisterFunctionName('Trim', DefProc, Pointer(12), nil);
@@ -9337,8 +9315,8 @@ begin
   RegisterFunctionName('StrToUInt64Def', DefProc, Pointer(47), nil);
   RegisterFunctionName('SizeOf', DefProc, Pointer(42), nil);
 
-  RegisterFunctionName('WStrGet', DefProc, Pointer(43), nil);
-  RegisterFunctionName('WStrSet', DefProc, Pointer(44), nil);
+  RegisterFunctionName('!WSTRGET', DefProc, Pointer(43), nil);
+  RegisterFunctionName('!WSTRSET', DefProc, Pointer(44), nil);
 
   RegisterDelphiFunction(@_VarArrayGet, 'VarArrayGet', cdRegister);
   RegisterDelphiFunction(@_VarArraySet, 'VarArraySet', cdRegister);

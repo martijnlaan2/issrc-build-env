@@ -187,11 +187,13 @@ For conditions of distribution and use, see <tt><a href="files/is/license.txt">L
     </li>
     <li>Support function <tt>Pos</tt>:
     <ul>
-      <li><i>Fix:</i> On a Chinese, Japanese, or Korean system, it could return a wrong result when searching text in that language for a single character, for an <tt>AnsiString</tt>, or for a string written with character codes, such as with <tt>Pos('=', Line)</tt> or <tt>Pos(#13#10, S)</tt>.</li>
+      <li><i>Fix:</i> On a Chinese, Japanese, or Korean system, it could return a wrong result when searching text in that language for a single character, for an <tt>AnsiString</tt>, or for a string written with character codes, such as with <tt>Pos('=', Line)</tt> or <tt>Pos(#13#10, S)</tt>. On any system, it could also find a match that isn't there when the text contained non-ANSI characters, such as with <tt>Pos('?', S)</tt>.</li>
       <li><i>Fix:</i> When called with a <tt>Variant</tt>, it could return a wrong result.</li>
     </ul>
     </li>
+    <li><i>Fix:</i> Support functions <tt>AnsiUpperCase</tt> and <tt>AnsiLowerCase</tt> turned non-ANSI characters into question marks, and removed diacritics from some characters.</li>
     <li><i>Documentation fix:</i> The <a href="https://jrsoftware.org/inno-setup/documentation/?topic=isxfunc_taskdialogmsgbox">documentation</a> of support function <tt>TaskDialogMsgBox</tt> and the <tt><a href="https://raw.githubusercontent.com/jrsoftware/issrc/refs/heads/main/Examples/CodeClasses.iss">CodeClasses.iss</a></tt> example script used <tt>#13#10</tt> to separate a button label from its button note, but the <tt>#13</tt> adds an empty line to the button label. The documentation and the example script have now been corrected to use <tt>#10</tt>. If your script passes button labels with <tt>#13#10</tt> to <tt>TaskDialogMsgBox</tt> or <tt>SuppressibleTaskDialogMsgBox</tt>, replace it with <tt>#10</tt>.</li>
+    <li>Removed undocumented support functions <tt>StrGet</tt>, <tt>StrGet2</tt>, <tt>StrSet</tt>, <tt>WStrGet</tt>, and <tt>WStrSet</tt>. Use string indexing, such as <tt>S[I]</tt>, instead.</li>
   </ul>
   </li>
   <li><i>Fix:</i> In both Setup and the Compiler IDE, checkboxes and radio buttons in lists could be clipped on the left when the first monitor wasn't the primary monitor and used a lower scaling than the primary monitor.</li>
