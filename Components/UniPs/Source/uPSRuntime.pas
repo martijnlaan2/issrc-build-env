@@ -8770,24 +8770,24 @@ begin
         Stack.SetUnicodeString(-1, UpperCase(Stack.GetUnicodeString(-2))) // Uppercase
       else
       if Stack.GetItem(Stack.Count -2)^.FType.BaseType = btWideString then
-        Stack.SetWideString(-1, WideUpperCase(Stack.GetWideString(-2))) // Uppercase
+        Stack.SetWideString(-1, UpperCase(Stack.GetWideString(-2))) // Uppercase
       else
-        Stack.SetAnsiString(-1, FastUppercase(Stack.GetAnsiString(-2))); // Uppercase
+        Stack.SetAnsiString(-1, UpperCase(Stack.GetAnsiString(-2))); // Uppercase
     11:
       if IsUnicodeStringArgument(Stack.GetItem(Stack.Count -2)) then
-        Stack.SetUnicodeString(-1, LowerCase(Stack.GetUnicodeString(-2))) // Uppercase
+        Stack.SetUnicodeString(-1, LowerCase(Stack.GetUnicodeString(-2))) // LowerCase
       else
       if Stack.GetItem(Stack.Count -2)^.FType.BaseType = btWideString then
-        Stack.SetWideString(-1, WideLowerCase(Stack.GetWideString(-2))) // Uppercase
+        Stack.SetWideString(-1, LowerCase(Stack.GetWideString(-2))) // LowerCase
       else
-        Stack.SetAnsiString(-1, FastLowercase(Stack.GetAnsiString(-2)));// LowerCase
+        Stack.SetAnsiString(-1, LowerCase(Stack.GetAnsiString(-2)));// LowerCase
     12:
       if IsUnicodeStringArgument(Stack.GetItem(Stack.Count -2)) then
         Stack.SetUnicodeString(-1, SysUtils.Trim(Stack.GetUnicodestring(-2))) // Trim
       else if Stack.GetItem(Stack.Count -2)^.FType.BaseType = btWideString then
         Stack.SetWideString(-1, SysUtils.Trim(Stack.GetWideString(-2))) // Trim
       else
-        Stack.SetAnsiString(-1, AnsiString(SysUtils.Trim(String(Stack.GetAnsiString(-2)))));// Trim
+        Stack.SetAnsiString(-1, AnsiStrings.Trim(Stack.GetAnsiString(-2)));// Trim
     13: Stack.SetInt(-1, Length(Stack.GetAnsiString(-2))); // Length
     14: // SetLength
       begin

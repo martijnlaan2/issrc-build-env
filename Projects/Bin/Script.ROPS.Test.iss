@@ -3190,6 +3190,11 @@ begin
   { UpperCase / LowerCase (AnyString -> AnyString) }
   CheckEqualsString('ABCD', UpperCase('aBcD'));
   CheckEqualsString('abcd', LowerCase('aBcD'));
+
+  { UpperCase / LowerCase on AnsiString }
+  VAnsiString := 'aBcD';
+  CheckEqualsString('ABCD', UpperCase(VAnsiString));
+  CheckEqualsString('abcd', LowerCase(VAnsiString));
 end;
 
 const
@@ -3367,6 +3372,36 @@ begin
     ANSI code page }
   CheckEqualsString(ArmenianCapitalAyb, AnsiUpperCase(ArmenianSmallAyb));
   CheckEqualsString(ArmenianSmallAyb, AnsiLowerCase(ArmenianCapitalAyb));
+end;
+
+procedure Test_UpperCaseAndLowerCaseWideString;
+var
+  VWideString: WideString;
+begin
+  { Tests that UpperCase and LowerCase convert only the ASCII letters of a
+    WideString }
+  VWideString := 'a' + ArmenianSmallAyb;
+  CheckEqualsString('A' + ArmenianSmallAyb, UpperCase(VWideString));
+  VWideString := 'A' + ArmenianCapitalAyb;
+  CheckEqualsString('a' + ArmenianCapitalAyb, LowerCase(VWideString));
+end;
+
+procedure Test_TrimAnsiString;
+var
+  VAnsiString, LeadByte, Space: AnsiString;
+begin
+  { Tests that Trim removes spaces and control characters from an AnsiString }
+  VAnsiString := #9' abc '#13#10;
+  CheckEqualsString('abc', Trim(VAnsiString));
+
+  { Tests that Trim keeps a byte that isn't a character in the system code
+    page. On a double-byte code page, the first byte of CJKIdeograph is such
+    a byte when its second byte doesn't follow. }
+  LeadByte := CJKIdeograph;
+  LeadByte := Copy(LeadByte, 1, 1);
+  Space := ' ';
+  VAnsiString := Trim(Space + LeadByte + Space);
+  CheckTrue(VAnsiString = LeadByte);
 end;
 
 type
@@ -3782,6 +3817,8 @@ begin
   Test_AnyStringFunctionsVariantArgument;
   Test_PosAnsiStringSubStr;
   Test_AnsiUpperCaseAndAnsiLowerCase;
+  Test_UpperCaseAndLowerCaseWideString;
+  Test_TrimAnsiString;
   Test_WideCharInAnsiCharSet;
   Test_DefProcCustomExceptions;
   Test_CompilerWorkaroundFunctions;
