@@ -750,27 +750,42 @@ begin
   InitPassword := GetIniString(Section, 'Password', InitPassword, FileName);
   InitRestartExitCode := GetIniInt(Section, 'RestartExitCode', InitRestartExitCode, 0, 0, FileName);
   WantToSuppressMsgBoxes := GetIniBool(Section, 'SuppressMsgBoxes', WantToSuppressMsgBoxes, FileName);
-  InitSaveInf := GetIniString(Section, 'SaveInf', InitSaveInf, FileName);
+  S := GetIniString(Section, 'SaveInf', InitSaveInf, FileName);
+  if not PathExpand(S, InitSaveInf) then
+    InitSaveInf := S;
 end;
 
 procedure SaveInf(const FileName: String);
 const
   Section = 'Setup';
+var
+  FailureLogged: Boolean;
+
+  procedure CheckSaved(const Success: Boolean);
+  begin
+    if not Success and not FailureLogged then begin
+      LogFmt('Failed to save settings (%d).', [GetLastError]);
+      FailureLogged := True;
+    end;
+  end;
+
 begin
-  SetIniString(Section, 'Lang',
-    PSetupLanguageEntry(Entries[seLanguage][ActiveLanguage]).Name, FileName);
-  SetIniString(Section, 'Dir', WizardDirValue, FileName);
-  SetIniString(Section, 'Group', WizardGroupValue, FileName);
-  SetIniBool(Section, 'NoIcons', WizardNoIcons, FileName);
+  LogFmt('Saving settings to file: %s', [FileName]);
+  FailureLogged := False;
+  CheckSaved(SetIniString(Section, 'Lang',
+    PSetupLanguageEntry(Entries[seLanguage][ActiveLanguage]).Name, FileName));
+  CheckSaved(SetIniString(Section, 'Dir', WizardDirValue, FileName));
+  CheckSaved(SetIniString(Section, 'Group', WizardGroupValue, FileName));
+  CheckSaved(SetIniBool(Section, 'NoIcons', WizardNoIcons, FileName));
   if WizardSetupType <> nil then begin
-    SetIniString(Section, 'SetupType', WizardSetupType.Name, FileName);
-    SetIniString(Section, 'Components', StringsToCommaString(WizardComponents), FileName);
+    CheckSaved(SetIniString(Section, 'SetupType', WizardSetupType.Name, FileName));
+    CheckSaved(SetIniString(Section, 'Components', StringsToCommaString(WizardComponents), FileName));
   end
   else begin
     DeleteIniEntry(Section, 'SetupType', FileName);
     DeleteIniEntry(Section, 'Components', FileName);
   end;
-  SetIniString(Section, 'Tasks', StringsToCommaString(WizardTasks), FileName);
+  CheckSaved(SetIniString(Section, 'Tasks', StringsToCommaString(WizardTasks), FileName));
 end;
 
 function GetCustomMessageValue(const AName: String; var AValue: String): Boolean;
@@ -3460,7 +3475,7 @@ begin
            ShouldRespawnSetupProcess(RespawnElevated) then begin
           FreeAndNil(Reader);
           FreeAndNil(SetupFile);
-          RespawnParams := GetCmdTailEx(StartParam);
+          RespawnParams := GetCmdTail(StartParam);
           if ExtraRespawnParam <> '' then
             RespawnParams := ExtraRespawnParam + ' ' + RespawnParams;
           RespawnSetupProcess(RespawnElevated, RespawnParams);
