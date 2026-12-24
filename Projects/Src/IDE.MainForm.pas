@@ -100,6 +100,7 @@ type
     CurrentCallTip: Integer;
     MaxCallTips: Integer;
     ISPPExpressionContext: Boolean;
+    CallInCommentOrString: Boolean;
   end;
 
   TUpdatePanelMessage = class
@@ -579,8 +580,6 @@ type
     FStartupCloakingUsed, FStartupCloakingFinished: Boolean;
     FStartupClientAreaFilled: Boolean;
     FDebugLogListTimestampsWidth: Integer;
-    FOnPendingSquiggly: Boolean;
-    FPendingSquigglyCaretPos: Integer;
     FCallStackCount: Cardinal;
     FDevMode, FDevNames: HGLOBAL;
     FSynchingZoom: Boolean;
@@ -665,6 +664,7 @@ type
       const BeforeMainFileReload: Boolean = False): Boolean;
     procedure ReopenTabOrTabs(const HiddenFileIndex: Integer; const Activate: Boolean);
     procedure ResetAllMemosLineState;
+    procedure ResetMemoHorizontalScroll(const AMemo: TIDEScintEdit; const IsReload: Boolean = False);
     function SaveFile(const AMemo: TIDEScintFileEdit; const SaveAs: Boolean): Boolean;
     procedure SetBorderStyle(Value: TFormBorderStyle);
     procedure SetErrorLine(const AMemo: TIDEScintFileEdit; const ALine: Integer);
@@ -706,6 +706,7 @@ type
     procedure UpdateMinimapLayout;
     procedure UpdateMinimapReservation(const AMemo: TIDEScintEdit);
     procedure UpdateMinimapReservationsAndLayout;
+    procedure UpdateMinimapShadow;
     procedure UpdateModifiedStatusPanel;
     procedure UpdateOccurrenceIndicators(const AMemo: TIDEScintEdit);
     procedure UpdateOutputTabSetListsItemHeightAndDebugTimeWidth;
@@ -742,6 +743,7 @@ type
     procedure WMNCActivate(var Message: TMessage); message WM_NCACTIVATE;
     procedure WMNCPaint(var Message: TMessage); message WM_NCPAINT;
     procedure WMWindowPosChanged(var Message: TWMWindowPosChanged); message WM_WINDOWPOSCHANGED;
+    procedure WMMove(var Message: TWMMove); message WM_MOVE;
   protected
     { Main objects }
     FMemos: TList<TIDEScintEdit>;             { FMemos[0] is the main memo and FMemos[1] the preprocessor output memo - also see MemosTabSet comment above
@@ -1058,7 +1060,6 @@ constructor TMainForm.Create(AOwner: TComponent);
     FMinimap.Visible := False;
     FMinimap.Parent := MemoPanel;
     FMinimap.UpdateFont(FMainMemo.Font);
-    { ^ After setting Parent, whose rescaling of the font can round its size }
     FMinimap.SetMemo(FActiveMemo);
   end;
 
@@ -1643,7 +1644,6 @@ procedure TMainForm.FormAfterMonitorDpiChanged(Sender: TObject; OldDPI,
 begin
   UpdateImages;
   UpdateMarginsAndAutoCompleteIcons;
-  FMinimap.UpdateFont(FMainMemo.Font); { VCL rescaled the font for the new DPI, which can round its size, so reapply }
   UpdateMarginsAndSquigglyAndCaretWidths;
   UpdateOutputTabSetListsItemHeightAndDebugTimeWidth;
   UpdateAddedLinesScrollWidth(CompilerOutputList, alpNone, 0);
@@ -2038,6 +2038,16 @@ begin
     Application.Title := NewCaption;
 end;
 
+procedure TMainForm.ResetMemoHorizontalScroll(const AMemo: TIDEScintEdit; const IsReload: Boolean);
+begin
+  if not IsReload then
+    AMemo.XOffset := 0; { Lets ResetScrollWidth shrink to the new text }
+  if AMemo = FActiveMemo then begin { MemosTabSetClick handles the other memos }
+    AMemo.ResetScrollWidth;
+    UpdateMinimapShadow;
+  end;
+end;
+
 procedure TMainForm.NewMainFile(const IsReload: Boolean);
 var
   Memo: TIDEScintFileEdit;
@@ -2222,6 +2232,7 @@ begin
       NewMainFile;
       FMainMemo.Lines.Text := WizardForm.ResultScript;
       FMainMemo.ClearUndo;
+      ResetMemoHorizontalScroll(FMainMemo);
       if WizardForm.Result = wrComplete then begin
         FMainMemo.ForceModifiedState;
         if MsgBox(LFmtMessage(SWizardCompileNewScriptPrompt), LFmtMessage(SCompilerFormCaption), mbConfirmation, MB_YESNO) = IDYES then
@@ -2316,6 +2327,7 @@ procedure TMainForm.OpenFile(AMemo: TIDEScintFileEdit; AFilename: String;
 var
   Stream: TFileStream;
 begin
+  var TextChanged := False;
   AMemo.OpeningFile := True;
   try
     AFilename := PathExpand(AFilename);
@@ -2325,6 +2337,7 @@ begin
     try
       if IsReload then
         AMemo.BeginUndoAction;
+      TextChanged := True;
       if AMemo = FMainMemo then
         NewMainFile(IsReload)
       else begin
@@ -2384,6 +2397,8 @@ begin
     LoadBreakPointLinesAndUpdateLineMarkers(AMemo);
   finally
     AMemo.OpeningFile := False;
+    if TextChanged then
+      ResetMemoHorizontalScroll(AMemo, IsReload);
   end;
 end;
 
@@ -3053,8 +3068,10 @@ end;
 
 procedure TMainForm.FNewMainFileClick(Sender: TObject);
 begin
-  if ConfirmCloseFile(True) then
+  if ConfirmCloseFile(True) then begin
     NewMainFile;
+    ResetMemoHorizontalScroll(FMainMemo);
+  end;
 end;
 
 procedure TMainForm.FNewMainFileUserWizardClick(Sender: TObject);
@@ -3678,6 +3695,13 @@ end;
 
 procedure TMainForm.VWordWrapClick(Sender: TObject);
 begin
+  { Scintilla keeps widening the scroll width while word wrap is on, and uses it
+    again once word wrap is off. Resetting it while word wrap is still on sets it
+    to 1, and the next paint then widens it to fit the lines in view. Resetting it
+    afterwards would measure lines which are still wrapped, because Scintilla only
+    unwraps on the paint. }
+  if FOptions.WordWrap then
+    FActiveMemo.ResetScrollWidth;
   FOptions.WordWrap := not FOptions.WordWrap;
   SyncEditorOptions;
   UpdateMinimapReservationsAndLayout; { See CalculateMinimapWidths }
@@ -3718,12 +3742,13 @@ end;
 procedure TMainForm.SetInspectorVisible(const AVisible: Boolean);
 begin
   if InspectorPanel.Visible <> AVisible then begin
-    { Only with word wrap on can the width change move the caret vertically,
-      through rewrapping, both when showing and when hiding. Horizontal
-      changes with word wrap off are left alone: restoring those would scroll
-      the line starts out of view, which is just as bad or even worse.
-      Also the code for it would require recomputing virtual space
-      positioning. }
+    { With word wrap on, the width change can move the caret vertically through
+      rewrapping, both when showing and when hiding. With word wrap off, the
+      horizontal scrollbar can appear over the caret's line, which
+      TIDEScintEdit.Resize handles. Horizontal changes with word wrap off are
+      left alone: restoring those would scroll the line starts out of view,
+      which is just as bad or even worse. Also the code for it would require
+      recomputing virtual space positioning. }
     const KeepCaretInView = FOptions.WordWrap and
       FActiveMemo.IsPositionInViewVertically(FActiveMemo.CaretPosition);
     if AVisible then begin
@@ -3813,6 +3838,12 @@ begin
       FMinimap.SetMemo(FActiveMemo);
     FMinimap.Visible := AVisible;
     UpdateMinimapReservationsAndLayout;
+    if not AVisible and not FActiveMemo.WordWrap then begin
+      { Hide the horizontal scrollbar if no line is too wide anymore. Resets only if
+        all lines fit vertically, because otherwise a line out of view can still be
+        too wide. }
+      FActiveMemo.ResetScrollWidth(True);
+    end;
     if KeepCaretInView then
       FActiveMemo.ScrollCaretIntoView;
   end;
@@ -3903,7 +3934,8 @@ procedure TMainForm.UpdateMinimapReservation(const AMemo: TIDEScintEdit);
 begin
   var Reservation := 0;
   var LeftMargin := 0;
-  if (FMinimap <> nil) and FMinimap.Visible then begin
+  const MinimapVisible = (FMinimap <> nil) and FMinimap.Visible;
+  if MinimapVisible then begin
     const MinimapWidths = GetMinimapWidths(AMemo);
     Reservation := GetMinimapReservation(MinimapWidths);
     if FOptions.MinimapShowOnLeft then
@@ -3915,6 +3947,7 @@ begin
     layout, and with word wrap on that rewraps all text }
   if AMemo.RightBlankMarginWidth <> Reservation then
     AMemo.RightBlankMarginWidth := Reservation; { Scintilla margin }
+  AMemo.VerticalScrollBarWidthReserved := MinimapVisible; { See GetMinimapReservation }
 
   AMemo.Margins.Left := TMarginSize(LeftMargin);
 end;
@@ -3937,8 +3970,19 @@ begin
       FMinimap.SetBounds(FActiveMemo.Left + FActiveMemo.ClientWidth -
         GetVScrollWidthIfHidden(FActiveMemo) - MinimapWidth, FActiveMemo.Top,
           MinimapWidth, FActiveMemo.ClientHeight);
-    FMinimap.ShowShadow := not FOptions.MinimapShowOnLeft and not FOptions.WordWrap;
+    UpdateMinimapShadow;
     FMinimap.SyncScrollPosition;
+  end;
+end;
+
+procedure TMainForm.UpdateMinimapShadow;
+begin
+  if (FMinimap <> nil) and FMinimap.Visible then begin
+    { Like VS Code, only show the shadow while the memo can scroll further right,
+      see render in its minimap.ts }
+    FMinimap.ShowShadow := not FOptions.MinimapShowOnLeft and not FOptions.WordWrap and
+      FActiveMemo.IsHorizontalScrollBarShown and
+      (FActiveMemo.XOffset + FActiveMemo.GetTextAreaWidth < FActiveMemo.ScrollWidth);
   end;
 end;
 
@@ -4298,6 +4342,8 @@ begin
       FInspector.ForceFinishEdit; { See SetInspectorVisible }
     UpdateMinimapReservation(NewActiveMemo); { Can be outdated: hidden memos aren't aligned }
     NewActiveMemo.Visible := True; { Aligns it and drops realign requests made meanwhile }
+    NewActiveMemo.ResetScrollWidth;
+    NewActiveMemo.UpdateScrollBars; { Scintilla doesn't update scrollbars for hidden memos }
     var OldActiveMemo := FActiveMemo;
     FActiveMemo := NewActiveMemo;
     ActiveControl := NewActiveMemo;
@@ -4806,9 +4852,9 @@ end;
 
 procedure TMainForm.UpdateMarginsAndSquigglyAndCaretWidths;
 { Update the widths of the memos' margins, including the minimap reservations,
-  and the minimap layout. Note: the width of the line numbers margin is fully
-  handled by TScintEdit. Should be called at startup, after DPI change, and
-  after options change. }
+  the minimap layout, and the scroll width of the active memo. Note: the width
+  of the line numbers margin is fully handled by TScintEdit. Should be called at
+  startup, after DPI change, and after options change. }
 begin
   var IconMarkersWidth := ToCurrentPPI(18); { 3 pixel margin on both sides of the icon }
   var BaseChangeHistoryWidth := ToCurrentPPI(6); { 6 = 2 pixel bar with 2 pixel margin on both sides because: "SC_MARK_BAR ... takes ... 1/3 of the margin width" }
@@ -4825,6 +4871,8 @@ begin
   end;
 
   UpdateMinimapLayout;
+  FActiveMemo.ResetScrollWidth;
+  UpdateMinimapShadow;
 end;
 
 procedure TMainForm.StatusSplitPanelMouseMove(Sender: TObject;
@@ -5388,6 +5436,7 @@ procedure TMainForm.UpdatePreprocMemos(const DontUpdateRelatedVisibilty, Include
       finally
         FPreprocessorOutputMemo.ReadOnly := True;
       end;
+      ResetMemoHorizontalScroll(FPreprocessorOutputMemo);
       RemoveMemoBadLinesFromNavigation(FPreprocessorOutputMemo);
       FPreprocessorOutputMemo.Used := True;
     end else begin
@@ -5579,18 +5628,19 @@ procedure TMainForm.MemoUpdateUI(Sender: TObject; Updated: TScintEditUpdates);
       if not Value and (Pos > 0) then
         Value := AMemo.GetIndicatorAtPosition(minPendingSquiggly, Pos-1);
     end;
-    if FOnPendingSquiggly <> Value then begin
-      FOnPendingSquiggly := Value;
-      { If caret has left a pending squiggly, force restyle of the line }
-      if not Value then begin
-        { Stop reporting the caret position to the styler (until the next
-          Change event) so the token doesn't re-enter pending-squiggly state
-          if the caret comes back and something restyles the line }
-        AMemo.ReportCaretPositionToStyler := False;
-        AMemo.RestyleLine(AMemo.GetLineFromPosition(FPendingSquigglyCaretPos));
-      end;
+    if not Value then begin
+      { Stop reporting the caret position to the styler (until the next
+        Change event) so a token doesn't enter pending-squiggly state if the
+        caret comes to it and something styles the line }
+      AMemo.ReportCaretPositionToStyler := False;
     end;
-    FPendingSquigglyCaretPos := Pos;
+    if AMemo.CaretOnPendingSquiggly <> Value then begin
+      AMemo.CaretOnPendingSquiggly := Value;
+      { If caret has left a pending squiggly, force restyle of the line }
+      if not Value then
+        AMemo.RestyleLine(AMemo.GetLineFromPosition(AMemo.PendingSquigglyCaretPos));
+    end;
+    AMemo.PendingSquigglyCaretPos := Pos;
   end;
 
   procedure UpdateBraceHighlighting(const AMemo: TIDEScintEdit);
@@ -5641,6 +5691,13 @@ procedure TMainForm.MemoUpdateUI(Sender: TObject; Updated: TScintEditUpdates);
   end;
 
 begin
+  { Hide the horizontal scrollbar if no line is too wide anymore. Resets only if
+    all lines fit vertically, because otherwise a line out of view can still be
+    too wide. }
+  if (Sender = FActiveMemo) and not FActiveMemo.WordWrap and
+     (Updated * [suContent, suFolding] <> []) then
+    FActiveMemo.ResetScrollWidth(True);
+
   if FMinimap.Visible and (Sender = FActiveMemo) then begin
     { Syncing now keeps the minimap from first painting at its old position,
       except after a scroll or fold alone: Scintilla reports those only when
@@ -5648,8 +5705,10 @@ begin
       catches the rest. }
     if suFolding in Updated then
       FMinimap.SyncFolding;
-    if Updated * [suContent, suVScroll, suFolding] <> [] then
+    if Updated * [suContent, suVScroll, suHScroll, suFolding] <> [] then begin
       FMinimap.SyncScrollPosition;
+      UpdateMinimapShadow;
+    end;
   end;
 
   if Updated * [suContent, suSelection] = [] then
@@ -5686,12 +5745,18 @@ end;
 
 procedure TMainForm.MemoPainted(Sender: TObject);
 begin
-  { Lazy rewrapping sends no OnUpdateUI unless the top line changes. In
-    Scintilla's Editor.cxx, only ContainerNeedsUpdate makes it send one, and
-    WrapLines calls it only through SetTopLine, when the top line changes.
-    This also runs on every caret blink, so SyncScrollPosition must stay cheap! }
-  if FMinimap.Visible and (Sender = FActiveMemo) then
+  { Lazy rewrapping sends no OnUpdateUI unless the top line changes, so we
+    handle it here. In Scintilla's Editor.cxx, only ContainerNeedsUpdate makes
+    it send one, and WrapLines calls it only through SetTopLine, when the top
+    line changes.
+    The shadow depends on the scroll width, which Scintilla can widen while
+    painting, after it sent OnUpdateUI, so we handle that here too.
+    This also runs on every caret blink, so SyncScrollPosition and
+    UpdateMinimapShadow must stay cheap! }
+  if FMinimap.Visible and (Sender = FActiveMemo) then begin
     FMinimap.SyncScrollPosition;
+    UpdateMinimapShadow;
+  end;
 end;
 
 procedure TMainForm.MemoCallTipArrowClick(Sender: TObject;
@@ -6152,6 +6217,8 @@ begin
       FSynchingZoom := False;
     end;
     UpdateMinimapReservationsAndLayout;
+    FActiveMemo.ResetScrollWidth;
+    UpdateMinimapShadow;
   end;
 end;
 
@@ -6786,6 +6853,14 @@ begin
   TIDEForm.HandleWMWindowPosChanged(Self, Message, FStartupClientAreaFilled,
     FStartupCloakingUsed, (FTheme <> nil) and FTheme.Dark);
   inherited;
+end;
+
+procedure TMainForm.WMMove(var Message: TWMMove);
+begin
+  { Based on SciTE 5.50's SciTEWin::WndProc WM_MOVE but also cancels autocomplete }
+  inherited;
+  if FActiveMemo <> nil then
+    FActiveMemo.CancelAutoCompleteAndCallTip;
 end;
 
 procedure TMainForm.Uncloak;
