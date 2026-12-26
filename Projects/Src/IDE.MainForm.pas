@@ -799,6 +799,7 @@ type
     procedure SetStatusPanelVisible(const AVisible: Boolean);
     procedure UpdateFindResultsListScrollWidth;
     { Other }
+    procedure AlignControls(AControl: TControl; var Rect: TRect); override;
     procedure CreateWnd; override;
     procedure WndProc(var Message: TMessage); override;
   public
@@ -1893,6 +1894,16 @@ begin
       equals #31. }
     Key := #0
   end;
+end;
+
+procedure TMainForm.AlignControls(AControl: TControl; var Rect: TRect);
+begin
+  { While the form aligns its controls, VCL delays the wrapping of the toolbar.
+    So set the panel's width first: this gives the panel its final height before
+    the form places the controls below it. }
+  if ToolBarPanel <> nil then
+    ToolBarPanel.Width := Rect.Width;
+  inherited;
 end;
 
 procedure TMainForm.FormResize(Sender: TObject);
