@@ -948,6 +948,7 @@ type
     OutLines: TScriptFileLines;
     AnsiConvertCodePage: Word;
     CurInLine: String;
+    AbortRequested: Boolean;
     ErrorSet: Boolean;
     ErrorMsg, ErrorFilename: String;
     ErrorLine, ErrorColumn: Integer;
@@ -1011,8 +1012,11 @@ begin
     end;
   except
     Lines.Free;
-    PreErrorProc(CompilerData, PChar(Format(SCompilerErrorOpeningIncludeFile,
-      [Filename, GetExceptMessage])), ErrorFilename, ErrorLine, ErrorColumn);
+    if ExceptObject is EAbort then { AddStatus can abort }
+      Data.AbortRequested := True
+    else
+      PreErrorProc(CompilerData, PChar(Format(SCompilerErrorOpeningIncludeFile,
+        [Filename, GetExceptMessage])), ErrorFilename, ErrorLine, ErrorColumn);
     Result := -1;
     Exit;
   end;
@@ -1065,7 +1069,13 @@ var
   Data: PPreCompilerData;
 begin
   Data := CompilerData;
-  Data.Compiler.AddStatus(Format(SCompilerStatusPreprocessorStatus, [StatusMsg]), Warning);
+  try
+    Data.Compiler.AddStatus(Format(SCompilerStatusPreprocessorStatus, [StatusMsg]), Warning);
+  except
+    if ExceptObject is EAbort then { AddStatus can abort }
+      Data.AbortRequested := True;
+    raise;
+  end;
 end;
 
 procedure PreErrorProc(CompilerData: TPreprocCompilerData; ErrorMsg: PChar;
@@ -1239,6 +1249,8 @@ function TSetupCompiler.ReadScriptFile(const Filename: String;
         end;
       end;
 
+      if Data.AbortRequested then
+        Abort;
       if Data.ErrorSet then begin
         LineFilename := Data.ErrorFilename;
         LineNumber := Data.ErrorLine;
@@ -1761,7 +1773,8 @@ function TSetupCompiler.CheckConst(const S: String; const MinVersion: TSetupVers
     Param := Copy(Z, I+1, Maxint);
     SetLength(Z, I-1);
     ScriptFunc := Z;
-    if ConvertConstPercentStr(ScriptFunc) and ConvertConstPercentStr(Param) then begin
+    if (ScriptFunc <> '') and ConvertConstPercentStr(ScriptFunc) and
+       ConvertConstPercentStr(Param) then begin
       CheckConst(Param, MinVersion, AllowedConsts);
       CodeCompiler.AddExport(ScriptFunc, 'String @String', False, True, LineFileName, LineNumber);
       Result := True;
@@ -2485,6 +2498,8 @@ begin
       F.Free;
     end;
   except
+    if ExceptObject is EAbort then { AddStatus can abort }
+      raise;
     raise Exception.CreateFmt(SCompilerReadError, [Filename, GetExceptMessage]);
   end;
 end;
@@ -5033,13 +5048,17 @@ begin
         else if PublicY <> '' then
           AbortCompileFmt(SCompilerParamConflict, [ParamISSigKeysKeyFile, ParamISSigKeysPublicY]);
         var KeyText := ISSigLoadTextFromFile(KeyFile);
-        var PublicKey: TECDSAPublicKey;
-        const ParseResult = ISSigParsePublicKeyText(KeyText, PublicKey);
-        if ParseResult = ikrMalformed then
-          AbortCompile(SCompilerISSigKeysBadKeyFile)
-        else if ParseResult <> ikrSuccess then
-          AbortCompile(SCompilerISSigKeysUnknownKeyImportResult);
-        ISSigConvertPublicKeyToStrings(PublicKey, PublicX, PublicY);
+        try
+          var PublicKey: TECDSAPublicKey;
+          const ParseResult = ISSigParsePublicKeyText(KeyText, PublicKey);
+          if ParseResult = ikrMalformed then
+            AbortCompile(SCompilerISSigKeysBadKeyFile)
+          else if ParseResult <> ikrSuccess then
+            AbortCompile(SCompilerISSigKeysUnknownKeyImportResult);
+          ISSigConvertPublicKeyToStrings(PublicKey, PublicX, PublicY);
+        finally
+          ISSigWipeString(KeyText);
+        end;
       end else begin
         if PublicX = '' then
           AbortCompileParamError(SCompilerParamNotSpecified, ParamISSigKeysPublicX)
@@ -6295,7 +6314,7 @@ begin
       { OnLog }
       if (Ext = 1) and (Values[paOnLog].Data <> '') then
         AbortCompileFmt(SCompilerUninstallRunCantUseParameter, [ParamRunOnLog]);
-      OnLog := Values[paOnLog].Data;
+      OnLog := Trim(Values[paOnLog].Data); { Setup uses this as a name, not an expression }
 
       { Common parameters }
       ProcessExpressionParameter(ParamCommonComponents, Values[paComponents].Data, EvalComponentIdentifier, True, Components);
@@ -6439,9 +6458,45 @@ begin
   ReadMessagesFromFiles(Filename, Integer(LanguageEntries.Count-1));
 end;
 
-procedure TSetupCompiler.EnumMessagesProc(const Line: PChar; const Ext: Integer);
+function ExpandNewlines(const S: String): String;
+{ Replaces '%n' with #13#10 }
 var
-  P, P2: PChar;
+  L, I: Integer;
+begin
+  Result := S;
+  L := Length(Result);
+  I := 1;
+  while I < L do begin
+    if Result[I] = '%' then begin
+      if Result[I+1] = 'n' then begin
+        Result[I] := #13;
+        Result[I+1] := #10;
+      end;
+      Inc(I);
+    end;
+    Inc(I);
+  end;
+end;
+
+procedure TSetupCompiler.EnumMessagesProc(const Line: PChar; const Ext: Integer);
+
+  function HasArguments(const S: String): Boolean;
+  { Returns True if S contains '%1' through '%9' }
+  begin
+    var I := 1;
+    while I < Length(S) do begin
+      if S[I] = '%' then begin
+        if CharInSet(S[I+1], ['1'..'9']) then
+          Exit(True);
+        Inc(I);
+      end;
+      Inc(I);
+    end;
+    Result := False;
+  end;
+
+var
+  P: PChar;
   ID, LangIndex: Integer;
   N, M: String;
 begin
@@ -6468,15 +6523,14 @@ begin
   end;
   Inc(P);
   M := P;
-  { Replace %n with actual CR/LF characters }
-  P2 := PChar(M);
-  while True do begin
-    P2 := StrPos(P2, '%n');
-    if P2 = nil then Break;
-    P2[0] := #13;
-    P2[1] := #10;
-    Inc(P2, 2);
-  end;
+  { Check the default message for arguments, since M might leave them out }
+  var DefaultMessage := M;
+  if LangIndex <> -2 then
+    DefaultMessage := DefaultLangData.Messages[TSetupMessageID(ID)];
+  if HasArguments(DefaultMessage) then
+    M := ExpandNewlines(M)
+  else
+    StringChange(M, '%n', #13#10); { Without arguments every %n is a line break }
   if LangIndex = -2 then begin
     { Special -2 value means store in DefaultLangData }
     DefaultLangData.Messages[TSetupMessageID(ID)] := M;
@@ -6493,27 +6547,6 @@ begin
 end;
 
 procedure TSetupCompiler.EnumCustomMessagesProc(const Line: PChar; const Ext: Integer);
-
-  function ExpandNewlines(const S: String): String;
-  { Replaces '%n' with #13#10 }
-  var
-    L, I: Integer;
-  begin
-    Result := S;
-    L := Length(Result);
-    I := 1;
-    while I < L do begin
-      if Result[I] = '%' then begin
-        if Result[I+1] = 'n' then begin
-          Result[I] := #13;
-          Result[I+1] := #10;
-        end;
-        Inc(I);
-      end;
-      Inc(I);
-    end;
-  end;
-
 var
   P: PChar;
   LangIndex: Integer;
@@ -7168,7 +7201,7 @@ begin
       InternalSignCommand(Command, MinimumTimeBetweenDelay);
       Break;
     except on E: Exception do
-      if I < RetryCount then begin
+      if (I < RetryCount) and not (E is EAbort) then begin
         AddStatus(Format(SCompilerStatusWillRetrySigning, [E.Message, RetryCount-I]));
         Sleep(RetryDelay);
       end else
@@ -7944,29 +7977,34 @@ var
     const CheckTrust: Boolean; const CheckFileTrustOptions: TCheckFileTrustOptions;
     const OnCheckedTrust: TProc<Boolean>);
   begin
+    var F: TFileStream := nil;
     if CheckTrust then begin
       try
-        CheckFileTrust(SourceFile, CheckFileTrustOptions);
+        F := CheckFileTrust(SourceFile, CheckFileTrustOptions + [cftoKeepOpen]);
       except
         const Msg = Format(SCompilerCopyError3a, [SourceFile, DestFile,
           GetExceptMessage]);
         AbortCompileFmt(SCompilerCheckPrecompiledFileTrustError, [Msg]);
       end;
     end;
-    if Assigned(OnCheckedTrust) then
-      OnCheckedTrust(CheckTrust);
+    try
+      if Assigned(OnCheckedTrust) then
+        OnCheckedTrust(CheckTrust);
 
-    WithRetries(False, DestFile,
-      procedure
-      begin
-        if not CopyFile(PChar(SourceFile), PChar(DestFile), False) then begin
-          var ErrorCode := GetLastError;
-          const E = EFileError.CreateFmt(SCompilerCopyError3b, [SourceFile, DestFile,
-            ErrorCode, Win32ErrorString(ErrorCode)]);
-          E.ErrorCode := ErrorCode;
-          raise E;
-        end;
-      end);
+      WithRetries(False, DestFile,
+        procedure
+        begin
+          if not CopyFile(PChar(SourceFile), PChar(DestFile), False) then begin
+            var ErrorCode := GetLastError;
+            const E = EFileError.CreateFmt(SCompilerCopyError3b, [SourceFile, DestFile,
+              ErrorCode, Win32ErrorString(ErrorCode)]);
+            E.ErrorCode := ErrorCode;
+            raise E;
+          end;
+        end);
+    finally
+      F.Free;
+    end;
   end;
 
   function InternalCopySignatureFromFileWithRetries(const Filename: String;
