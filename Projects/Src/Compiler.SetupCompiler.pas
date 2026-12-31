@@ -1063,18 +1063,21 @@ begin
   Data.OutLines.Add(Filename, LineNumber, Text);
 end;
 
-procedure PreStatusProc(CompilerData: TPreprocCompilerData;
-  StatusMsg: PChar; Warning: BOOL); stdcall;
+function PreStatusProc(CompilerData: TPreprocCompilerData;
+  StatusMsg: PChar; Warning: BOOL): BOOL; stdcall;
 var
   Data: PPreCompilerData;
 begin
   Data := CompilerData;
   try
     Data.Compiler.AddStatus(Format(SCompilerStatusPreprocessorStatus, [StatusMsg]), Warning);
+    Result := True;
   except
     if ExceptObject is EAbort then { AddStatus can abort }
-      Data.AbortRequested := True;
-    raise;
+      Data.AbortRequested := True
+    else
+      PreErrorProc(CompilerData, PChar(GetExceptMessage), nil, 0, 0);
+    Result := False;
   end;
 end;
 
@@ -1199,7 +1202,7 @@ function TSetupCompiler.ReadScriptFile(const Filename: String;
     LCompilerPath := CompilerDir;
     FillChar(Params, SizeOf(Params), 0);
     Params.Size := SizeOf(Params);
-    Params.InterfaceVersion := 3;
+    Params.InterfaceVersion := 4;
     Params.CompilerBinVersion := SetupBinVersion;
     Params.Filename := PChar(Filename);
     Params.SourcePath := PChar(LSourcePath);
@@ -7373,14 +7376,10 @@ procedure TSetupCompiler.Compile;
   end;
 
 var
-  SetupFile: TFile;
-  ExeFile: TFile;
   LicenseText, InfoBeforeText, InfoAfterText: AnsiString;
   WizardImages, WizardSmallImages, WizardBackImages: TWizardImages;
   WizardImagesDynamicDark, WizardSmallImagesDynamicDark, WizardBackImagesDynamicDark: TWizardImages;
   DecompressorDLL, SevenZipDLL: TMemoryStream;
-
-  SizeOfExe, SizeOfHeaders: Int64;
 
   function WriteSetup0(const F: TFile): Int64;
 
@@ -7649,7 +7648,7 @@ var
     end;
   end;
 
-  procedure CompressFiles(const FirstDestFile: String;
+  procedure CompressFiles(const AInitialSliceFile: TFile;
     const BytesToReserveOnFirstDisk: Int64);
   var
     CurrentTime: TSystemTime;
@@ -7777,14 +7776,7 @@ var
       GetLocalTime(CurrentTime);
 
     ChunkCompressed := False;  { avoid warning }
-    if FirstDestFile <> '' then begin
-      WithRetries(False, FirstDestFile,
-        procedure
-        begin
-          CH := TCompressionHandler.Create(Self, FirstDestFile);
-        end);
-    end else
-      CH := TCompressionHandler.Create(Self, '');
+    CH := TCompressionHandler.Create(Self, AInitialSliceFile);
     SetLength(ISSigAvailableKeys, ISSigKeyEntries.Count);
     for var I := 0 to ISSigKeyEntries.Count-1 do
       ISSigAvailableKeys[I] := nil;
@@ -8348,14 +8340,6 @@ var
         AddStatusFmt(SCompilerStatusWarning +
           'Preprocessor cleanup function failed with code %d.', [ResultCode], True);
     end;
-  end;
-
-  procedure UpdateTimeStamp(H: THandle);
-  var
-    FT: TFileTime;
-  begin
-    GetSystemTimeAsFileTime(FT);
-    SetFileTime(H, nil, nil, @FT);
   end;
 
 const
@@ -9160,29 +9144,31 @@ begin
       AddStatus(SCompilerStatusCreateSetupFiles);
       ExeFilename := OutputDir + OutputBaseFilename + '.exe';
       try
+        var ExeFile: TFile := nil;
+        var SizeOfExe, SizeOfHeaders: Int64;
         if SetupLdrArchitecture = slaNone then begin
           WithRetries(True, ExeFilename,
             procedure
             begin
-              SetupFile := TFile.Create(ExeFilename, fdCreateAlways, faWrite, fsNone);
+              ExeFile := TFile.Create(ExeFilename, fdCreateAlways, faWrite, fsNone);
             end);
           try
-            SetupFile.WriteBuffer(SetupMemoryFile.Memory^, SetupMemoryFile.CappedSize);
-            SizeOfExe := SetupFile.Size;
+            ExeFile.WriteBuffer(SetupMemoryFile.Memory^, SetupMemoryFile.CappedSize);
+            SizeOfExe := ExeFile.Size;
           finally
-            SetupFile.Free;
+            FreeAndNil(ExeFile);
           end;
           CallIdleProc;
 
           if not DiskSpanning then begin
             { Create Setup-0.bin and Setup-1.bin }
-            CompressFiles('', 0);
+            CompressFiles(nil, 0);
             CreateSetup0File;
           end
           else begin
             { Create Setup-0.bin and Setup-*.bin }
             SizeOfHeaders := CreateSetup0File;
-            CompressFiles('', RoundToNearestClusterSize(SizeOfExe) +
+            CompressFiles(nil, RoundToNearestClusterSize(SizeOfExe) +
               RoundToNearestClusterSize(SizeOfHeaders) +
               RoundToNearestClusterSize(ReserveBytes));
             { CompressFiles modifies setup header data, so go back and
@@ -9218,28 +9204,18 @@ begin
           WithRetries(False, ExeFilename,
             procedure
             begin
-              SetupFile := TFile.Create(ExeFilename, fdOpenExisting, faReadWrite, fsNone);
-            end);
-          try
-            UpdateSetupPEHeaderFields(SetupFile, TerminalServicesAware, DEPCompatible, ASLRCompatible);
-            SizeOfExe := SetupFile.Size;
-          finally
-            SetupFile.Free;
-          end;
-
-          CallIdleProc;
-
-          { When disk spanning isn't used, place the compressed files inside
-            Setup.exe }
-          if not DiskSpanning then
-            CompressFiles(ExeFilename, 0); { Uses WithRetries }
-
-          WithRetries(False, ExeFilename,
-            procedure
-            begin
               ExeFile := TFile.Create(ExeFilename, fdOpenExisting, faReadWrite, fsNone);
             end);
           try
+            UpdateSetupPEHeaderFields(ExeFile, TerminalServicesAware, DEPCompatible, ASLRCompatible);
+            SizeOfExe := ExeFile.Size;
+            CallIdleProc;
+
+            { When disk spanning isn't used, place the compressed files inside
+              Setup.exe }
+            if not DiskSpanning then
+              CompressFiles(ExeFile, 0);
+
             ExeFile.SeekToEnd;
 
             { Move the data from Setup.e32/64 into the Setup.exe, and write
@@ -9257,7 +9233,7 @@ begin
               SetupLdrOffsetTable.Offset1 := 0;
               { Compress the files in Setup-*.bin after we know the size of
                 Setup.exe }
-              CompressFiles('',
+              CompressFiles(nil,
                 RoundToNearestClusterSize(SetupLdrOffsetTable.TotalSize) +
                 RoundToNearestClusterSize(ReserveBytes));
               { CompressFiles modifies setup header data, so go back and
@@ -9285,12 +9261,9 @@ begin
               VersionInfoCopyright, VersionInfoProductName, VersionInfoProductTextVersion, VersionInfoOriginalFileName,
               True);
 
-            { For some reason, on Win95 the date/time of the EXE sometimes
-              doesn't get updated after it's been written to so it has to
-              manually set it. (I don't get it!!) }
-            UpdateTimeStamp(ExeFile.Handle);
+            SizeOfExe := ExeFile.Size;
           finally
-            ExeFile.Free;
+            FreeAndNil(ExeFile);
           end;
         end;
 
@@ -9300,14 +9273,15 @@ begin
           Sign(ExeFileName); { Has its own retry mechanism }
         end;
 
-        { Report size of resulting EXE }
-        var ExeSize: Int64;
-        if not GetSizeOfFile(ExeFilename, ExeSize) then
+        { Report size of resulting EXE. If it was just signed, then we need to
+          requery the size. }
+        if (SignTools.Count > 0) and
+           not GetSizeOfFile(ExeFilename, SizeOfExe) then
           AddStatusFmt(SCompilerStatusSizeOfResultingExeFailed, [GetLastError])
         else begin
-          const ExeSizeInMBTimes10 = ((ExeSize * 10) + $FFFFF) shr 20;
+          const SizeOfExeInMBTimes10 = ((SizeOfExe * 10) + $FFFFF) shr 20;
           AddStatusFmt(SCompilerStatusSizeOfResultingExe,
-            [ExeSizeInMBTimes10 / 10, Extended(ExeSize)]);
+            [SizeOfExeInMBTimes10 / 10, Extended(SizeOfExe)]);
         end;
       except
         EmptyOutputDir(False);
